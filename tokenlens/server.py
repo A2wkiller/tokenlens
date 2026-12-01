@@ -1,6 +1,7 @@
 """Web dashboard: FastAPI SPA for TokenLens."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from fastapi import FastAPI, UploadFile
 from fastapi.responses import HTMLResponse
 
 from .ingest import generate_demo, load_jsonl
+from .openai_import import ImportError_, fetch_usage
 from .store import UsageStore
 
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -51,7 +53,7 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--line);font-variant-numeric:
 <div class="grid g2">
   <div class="card"><h2>By model</h2><div id="models"></div></div>
   <div class="card"><h2>Recent events</h2><div id="recent"></div>
-  <div class="up">Import JSONL: <input type="file" id="file"></div></div>
+  <div class="up">Import JSONL: <input type="file" id="file"> &nbsp; <a href="#" onclick="connectOpenAI();return false" style="color:var(--accent)">Connect OpenAI org usage</a> &nbsp; <a href="#" onclick="loadDemo();return false" style="color:var(--dim)">sample data</a></div></div>
 </div>
 </main>
 <script>
@@ -65,7 +67,7 @@ async function render(){
     [fmt$(s.cost_usd), 'Estimated spend'], [fmtK(s.input_tokens + s.output_tokens), 'Tokens'],
     [s.events, 'Events'], [s.unpriced || 0, 'Unpriced events']
   ].map(([v,k])=>`<div class="card stat"><div class="v">${v}</div><div class="k">${k}</div></div>`).join('');
-  if(!s.events){ $('#projects').innerHTML = '<div class="empty">No usage yet. Import a log or load the demo data.</div>'; }
+  if(!s.events){ $('#projects').innerHTML = '<div class="empty">No usage yet. Import your own logs, connect OpenAI, or <a href="#" onclick="loadDemo();return false" style="color:var(--accent)">load sample data (demo)</a>.</div>'; }
   const max = Math.max(...d.by_project.map(p=>p.cost_usd||0), .001);
   const tot = d.by_project.reduce((a,p)=>a+(p.cost_usd||0),0) || 1;
   $('#projects').innerHTML = d.by_project.map(p=>`<div class="bar-row"><div>${p.project}</div>
@@ -86,8 +88,21 @@ async function render(){
 $('#file').onchange = async e => {
   const f = e.target.files[0]; if(!f) return;
   const fd = new FormData(); fd.append('file', f); fd.append('project', prompt('Project name for this import?') || 'imported');
-  await fetch('/api/ingest', {method:'POST', body: fd}); render();
+  const r = await fetch('/api/ingest', {method:'POST', body: fd});
+  const j = await r.json();
+  if(!r.ok){ alert('Import failed: ' + (j.detail || 'error')); return; }
+  render();
 };
+async function loadDemo(){ await fetch('/api/demo', {method:'POST'}); render(); }
+async function connectOpenAI(){
+  const key = prompt('OpenAI organization ADMIN API key (used for this import only, never stored):');
+  if(!key) return;
+  const r = await fetch('/api/import-openai', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({api_key: key, days: 14})});
+  const j = await r.json();
+  if(!r.ok){ alert('Import failed: ' + (j.detail || 'error')); return; }
+  alert('Imported ' + j.added + ' usage events (' + j.duplicates + ' already known). ' + j.note);
+  render();
+}
 render();
 </script></body></html>"""
 
@@ -111,13 +126,31 @@ def make_app(data_dir: str) -> FastAPI:
         }
 
     @app.post("/api/ingest")
-    async def ingest(file: UploadFile, project: str = "imported") -> dict:
+    async def ingest(file: UploadFile, project: str = "imported"):
+        from fastapi.responses import JSONResponse
         tmp = Path(data_dir) / "_upload.jsonl"
         tmp.write_bytes(await file.read())
         try:
             return store.add_events(load_jsonl(tmp, project))
+        except (ValueError, KeyError, json.JSONDecodeError) as exc:
+            return JSONResponse({"detail": f"could not parse {file.filename}: {exc}"}, status_code=400)
         finally:
             tmp.unlink(missing_ok=True)
+
+    @app.post("/api/import-openai")
+    def import_openai(payload: dict):
+        from fastapi.responses import JSONResponse
+        api_key = (payload.get("api_key") or "").strip()
+        if not api_key:
+            return JSONResponse({"detail": "an organization admin API key is required"}, status_code=400)
+        days = min(max(int(payload.get("days", 14)), 1), 90)
+        try:
+            events = fetch_usage(api_key, days=days)
+        except ImportError_ as exc:
+            return JSONResponse({"detail": str(exc)}, status_code=400)
+        result = store.add_events(events)
+        result["note"] = "the key was used for this import only and is not stored"
+        return result
 
     @app.post("/api/demo")
     def demo() -> dict:
