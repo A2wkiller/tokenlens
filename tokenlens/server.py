@@ -1,11 +1,18 @@
-"""Web dashboard: FastAPI SPA for TokenLens."""
+"""Web dashboard: FastAPI SPA for TokenLens.
+
+Multi-user: every browser gets its own session cookie and its own data
+directory under <data_dir>/sessions/<id>/. One visitor can never see,
+import into or clear another visitor's usage data.
+"""
 from __future__ import annotations
 
 import json
 import os
+import re
+import secrets
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile
+from fastapi import FastAPI, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse
 
 from .ingest import generate_demo, load_jsonl
@@ -53,7 +60,7 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--line);font-variant-numeric:
 <div class="grid g2">
   <div class="card"><h2>By model</h2><div id="models"></div></div>
   <div class="card"><h2>Recent events</h2><div id="recent"></div>
-  <div class="up">Import JSONL: <input type="file" id="file"> &nbsp; <a href="#" onclick="connectOpenAI();return false" style="color:var(--accent)">Connect OpenAI org usage</a> &nbsp; <a href="#" onclick="loadDemo();return false" style="color:var(--dim)">sample data</a></div></div>
+  <div class="up">Import JSONL: <input type="file" id="file"> &nbsp; <a href="#" onclick="connectOpenAI();return false" style="color:var(--accent)">Connect OpenAI org usage</a> &nbsp; <a href="#" onclick="loadDemo();return false" style="color:var(--dim)">sample data</a> &nbsp; <a href="#" onclick="clearData();return false" style="color:var(--dim)">clear my data</a></div></div>
 </div>
 </main>
 <script>
@@ -94,6 +101,7 @@ $('#file').onchange = async e => {
   render();
 };
 async function loadDemo(){ await fetch('/api/demo', {method:'POST'}); render(); }
+async function clearData(){ if(!confirm('Delete all usage data in your session? This cannot be undone.')) return; await fetch('/api/clear', {method:'POST'}); render(); }
 async function connectOpenAI(){
   const key = prompt('OpenAI organization ADMIN API key (used for this import only, never stored):');
   if(!key) return;
@@ -107,16 +115,38 @@ render();
 </script></body></html>"""
 
 
+SESSION_COOKIE = "tokenlens_session"
+
+
+def _session_id(request: Request, response: Response) -> str:
+    sid = request.cookies.get(SESSION_COOKIE, "")
+    if not re.fullmatch(r"[0-9a-f]{32}", sid or ""):
+        sid = secrets.token_hex(16)
+        response.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="lax")
+    return sid
+
+
 def make_app(data_dir: str) -> FastAPI:
     app = FastAPI(title="TokenLens")
-    store = UsageStore(data_dir)
+    base = Path(data_dir)
+    stores: dict[str, UsageStore] = {}
+
+    def store_for(request: Request, response: Response) -> UsageStore:
+        sid = _session_id(request, response)
+        if sid not in stores:
+            d = base / "sessions" / sid
+            d.mkdir(parents=True, exist_ok=True)
+            stores[sid] = UsageStore(str(d))
+        return stores[sid]
 
     @app.get("/", response_class=HTMLResponse)
-    def index() -> str:
+    def index(request: Request, response: Response) -> str:
+        _session_id(request, response)
         return PAGE
 
     @app.get("/api/dashboard")
-    def dashboard() -> dict:
+    def dashboard(request: Request, response: Response) -> dict:
+        store = store_for(request, response)
         return {
             "summary": store.summary(),
             "by_project": store.by_project(),
@@ -126,9 +156,10 @@ def make_app(data_dir: str) -> FastAPI:
         }
 
     @app.post("/api/ingest")
-    async def ingest(file: UploadFile, project: str = "imported"):
+    async def ingest(file: UploadFile, request: Request, response: Response, project: str = "imported"):
         from fastapi.responses import JSONResponse
-        tmp = Path(data_dir) / "_upload.jsonl"
+        store = store_for(request, response)
+        tmp = Path(store.data_dir) / "_upload.jsonl"
         tmp.write_bytes(await file.read())
         try:
             return store.add_events(load_jsonl(tmp, project))
@@ -138,7 +169,7 @@ def make_app(data_dir: str) -> FastAPI:
             tmp.unlink(missing_ok=True)
 
     @app.post("/api/import-openai")
-    def import_openai(payload: dict):
+    def import_openai(payload: dict, request: Request, response: Response):
         from fastapi.responses import JSONResponse
         api_key = (payload.get("api_key") or "").strip()
         if not api_key:
@@ -148,13 +179,20 @@ def make_app(data_dir: str) -> FastAPI:
             events = fetch_usage(api_key, days=days)
         except ImportError_ as exc:
             return JSONResponse({"detail": str(exc)}, status_code=400)
-        result = store.add_events(events)
+        result = store_for(request, response).add_events(events)
         result["note"] = "the key was used for this import only and is not stored"
         return result
 
     @app.post("/api/demo")
-    def demo() -> dict:
-        return store.add_events(generate_demo())
+    def demo(request: Request, response: Response) -> dict:
+        return store_for(request, response).add_events(generate_demo())
+
+    @app.post("/api/clear")
+    def clear(request: Request, response: Response) -> dict:
+        """Delete this session's usage data. Irreversible."""
+        store = store_for(request, response)
+        removed = store.clear()
+        return {"cleared": removed}
 
     return app
 

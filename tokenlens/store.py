@@ -91,6 +91,12 @@ class UsageStore:
             (since,),
         )
 
+    def clear(self) -> int:
+        """Delete every stored usage event. Returns rows removed."""
+        with sqlite3.connect(self.db_path) as db:
+            cur = db.execute("DELETE FROM events")
+            return cur.rowcount
+
     def recent(self, limit: int = 20) -> list[dict]:
         return self._q(
             "SELECT * FROM events ORDER BY ts DESC LIMIT ?", (limit,)
