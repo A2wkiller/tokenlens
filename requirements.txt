@@ -1,0 +1,7 @@
+# CLI and core: no dependencies (Python 3.10+ stdlib only)
+# Dashboard:
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+# Dev:
+pytest>=8.0
