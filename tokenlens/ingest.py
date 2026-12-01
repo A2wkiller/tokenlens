@@ -74,7 +74,7 @@ def generate_demo(days: int = 14, seed: int = 3, now: float | None = None) -> li
                 model = rng.choice(models)
                 events.append({
                     "id": _event_id("demo", seed, day, project, model, rng.random()),
-                    "ts": now - day * 86400 + rng.randint(0, 40000),
+                    "ts": min(now - day * 86400 + rng.randint(0, 40000), now - rng.randint(300, 7200)),
                     "project": project,
                     "model": model,
                     "kind": rng.choice(["completion", "chat", "edit", "agent-run"]),
