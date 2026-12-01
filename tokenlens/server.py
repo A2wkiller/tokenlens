@@ -32,12 +32,12 @@ header{display:flex;justify-content:space-between;align-items:center;padding:1re
 main{max-width:1100px;margin:1.4rem auto;padding:0 1.4rem}
 .grid{display:grid;gap:1rem}
 .g4{grid-template-columns:repeat(4,1fr)} .g2{grid-template-columns:1fr 1fr}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:1.1rem 1.3rem;margin-bottom:1.3rem}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1.1rem 1.3rem;margin-bottom:1.3rem}
 .stat .v{font-size:1.8rem;font-weight:800}.stat .k{color:var(--dim);font-size:.75rem;text-transform:uppercase;letter-spacing:.5px}
 h2{font-size:.95rem;margin:.1rem 0 1rem;color:var(--dim);text-transform:uppercase;letter-spacing:.6px}
 .bar-row{display:grid;grid-template-columns:170px 1fr 90px;align-items:center;gap:.8rem;margin:.55rem 0;font-size:.88rem}
-.bar-track{background:var(--panel2);border-radius:6px;height:18px;overflow:hidden}
-.bar-fill{height:100%;background:linear-gradient(90deg,var(--accent),#7c3aed);border-radius:6px}
+.bar-track{background:var(--panel2);border-radius:3px;height:18px;overflow:hidden}
+.bar-fill{height:100%;background:linear-gradient(90deg,var(--accent),#7c3aed);border-radius:3px}
 .money{text-align:right;font-variant-numeric:tabular-nums}
 table{width:100%;border-collapse:collapse;font-size:.86rem}
 th{color:var(--dim);text-align:left;font-weight:600;font-size:.72rem;text-transform:uppercase;letter-spacing:.5px;padding:.5rem .6rem;border-bottom:1px solid var(--line)}
@@ -48,6 +48,7 @@ td{padding:.5rem .6rem;border-bottom:1px solid var(--line);font-variant-numeric:
 .up{font-size:.78rem;color:var(--dim)}
 .up input{font-size:.72rem;color:var(--dim)}
 .empty{color:var(--dim);text-align:center;padding:2.5rem 0}
+body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 </style></head><body>
 <header><div><div class="logo">Token<span>Lens</span></div></div>
 <div class="tag">Where your AI tokens and money actually go - last 14 days</div></header>
